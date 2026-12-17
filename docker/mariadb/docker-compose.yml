@@ -24,4 +24,5 @@ volumes:
 
 networks:
   cloudreliability-network:
+    name: cloudreliability-db_cloudreliability-network
     driver: bridge
