@@ -25,4 +25,4 @@ volumes:
 networks:
   cloudreliability-network:
     external: true
-    name: cloudreliability-db_cloudreliability-network
+    name: cloudreliability-network

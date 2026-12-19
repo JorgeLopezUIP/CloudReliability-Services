@@ -14,7 +14,7 @@ Metabase se ejecuta en un contenedor Docker y comparte una red interna con Maria
 - **Imagen:** `metabase/metabase:latest`.
 - **Persistencia:** volumen Docker `metabase_data`.
 - **Base de datos interna:** SQLite.
-- **Red compartida:** `cloudreliability-db_cloudreliability-network`.
+- **Red compartida:** `cloudreliability-network`.
 
 ## Conexión con MariaDB
 

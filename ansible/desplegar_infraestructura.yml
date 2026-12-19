@@ -1,0 +1,212 @@
+---
+- name: Preparar y desplegar CloudReliability Services
+  hosts: web
+  become: true
+  gather_facts: true
+
+  vars:
+    proyecto_dir: /opt/cloudreliability
+
+    instalar_docker: false
+    preparar_archivos: false
+    desplegar_servicios: false
+
+    contenedor_db: cloudreliability-mariadb
+
+  tasks:
+
+    # 1. Instalar Docker
+    - name: Actualizar repositorios
+      ansible.builtin.apt:
+        update_cache: true
+        cache_valid_time: 3600
+      when: instalar_docker | bool
+
+    - name: Instalar Docker y Docker Compose
+      ansible.builtin.apt:
+        name:
+          - docker.io
+          - docker-compose-v2
+        state: present
+      when: instalar_docker | bool
+
+    - name: Iniciar y habilitar Docker
+      ansible.builtin.service:
+        name: docker
+        state: started
+        enabled: true
+      when: instalar_docker | bool
+
+    # 2. Crear directorios
+    - name: Crear estructura del proyecto
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+      loop:
+        - "{{ proyecto_dir }}"
+        - "{{ proyecto_dir }}/database"
+        - "{{ proyecto_dir }}/docker"
+        - "{{ proyecto_dir }}/docker/mariadb"
+        - "{{ proyecto_dir }}/docker/metabase"
+      when: preparar_archivos | bool
+
+    # 3. Copiar scripts SQL
+    - name: Copiar archivos SQL
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../database/"
+        dest: "{{ proyecto_dir }}/database/"
+        owner: root
+        group: root
+        mode: "0644"
+      when: preparar_archivos | bool
+
+    # 4. Copiar configuración MariaDB
+    - name: Copiar configuración MariaDB
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../docker/mariadb/{{ item }}"
+        dest: "{{ proyecto_dir }}/docker/mariadb/{{ item }}"
+        owner: root
+        group: root
+        mode: "0644"
+      loop:
+        - docker-compose.yml
+        - slow-query.cnf
+      when: preparar_archivos | bool
+
+    # 5. Copiar configuración Metabase
+    - name: Copiar configuración Metabase
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../docker/metabase/docker-compose.yml"
+        dest: "{{ proyecto_dir }}/docker/metabase/docker-compose.yml"
+        owner: root
+        group: root
+        mode: "0644"
+      when: preparar_archivos | bool
+
+    # 6. Verificar archivo de credenciales
+    - name: Comprobar archivo .env
+      ansible.builtin.stat:
+        path: "{{ proyecto_dir }}/docker/mariadb/.env"
+      register: archivo_env
+      when: desplegar_servicios | bool
+
+    - name: Validar archivo .env
+      ansible.builtin.assert:
+        that:
+          - archivo_env.stat.exists
+          - archivo_env.stat.isreg
+          - archivo_env.stat.mode == "0600"
+          - archivo_env.stat.pw_name == "root"
+        fail_msg: >-
+          El archivo .env debe existir, pertenecer a root
+          y tener permisos 0600.
+      when: desplegar_servicios | bool
+
+    # 7. Validar Compose de MariaDB
+    - name: Validar configuración MariaDB
+      ansible.builtin.command:
+        cmd: docker compose config --quiet
+        chdir: "{{ proyecto_dir }}/docker/mariadb"
+      changed_when: false
+      when: desplegar_servicios | bool
+
+    # 8. Iniciar MariaDB
+    - name: Iniciar MariaDB
+      ansible.builtin.command:
+        cmd: docker compose up -d
+        chdir: "{{ proyecto_dir }}/docker/mariadb"
+      when: desplegar_servicios | bool
+
+    # 9. Esperar disponibilidad
+    - name: Esperar respuesta de MariaDB
+      ansible.builtin.command:
+        argv:
+          - docker
+          - exec
+          - "{{ contenedor_db }}"
+          - sh
+          - -c
+          - 'mariadb-admin ping -h 127.0.0.1 -uroot -p"$MARIADB_ROOT_PASSWORD" --silent'
+      register: estado_mariadb
+      retries: 30
+      delay: 5
+      until: estado_mariadb.rc == 0
+      changed_when: false
+      no_log: true
+      when: desplegar_servicios | bool
+
+    # 10. Obtener y validar contraseña de Metabase
+    - name: Leer contraseña de Metabase
+      ansible.builtin.shell:
+        cmd: |
+          set -a
+          . "{{ proyecto_dir }}/docker/mariadb/.env"
+          set +a
+          case "$METABASE_READ_PASSWORD" in
+            ""|*[!A-Za-z0-9_-]*)
+              exit 1
+              ;;
+          esac
+          printf '%s' "$METABASE_READ_PASSWORD"
+        executable: /bin/bash
+      register: metabase_password
+      changed_when: false
+      no_log: true
+      when: desplegar_servicios | bool
+
+    # 11. Crear SQL temporal
+    - name: Preparar usuario de lectura de Metabase
+      ansible.builtin.copy:
+        dest: /tmp/cloudreliability-metabase-user.sql
+        owner: root
+        group: root
+        mode: "0600"
+        content: |
+          CREATE OR REPLACE USER 'metabase_read'@'%'
+          IDENTIFIED BY '{{ metabase_password.stdout }}';
+          GRANT SELECT, SHOW VIEW ON `empresa_it`.*
+          TO 'metabase_read'@'%';
+          FLUSH PRIVILEGES;
+      no_log: true
+      when: desplegar_servicios | bool
+
+    # 12. Aplicar permisos
+    - name: Configurar permisos de Metabase
+      ansible.builtin.shell:
+        cmd: |
+          docker exec -i {{ contenedor_db }} sh -c \
+          'exec mariadb -uroot -p"$MARIADB_ROOT_PASSWORD"' \
+          < /tmp/cloudreliability-metabase-user.sql
+        executable: /bin/bash
+      no_log: true
+      when: desplegar_servicios | bool
+
+    # 13. Eliminar SQL temporal
+    - name: Eliminar archivo SQL temporal
+      ansible.builtin.file:
+        path: /tmp/cloudreliability-metabase-user.sql
+        state: absent
+      when: desplegar_servicios | bool
+
+    # 14. Validar Compose de Metabase
+    - name: Validar configuración Metabase
+      ansible.builtin.command:
+        cmd: docker compose config --quiet
+        chdir: "{{ proyecto_dir }}/docker/metabase"
+      changed_when: false
+      when: desplegar_servicios | bool
+
+    # 15. Iniciar Metabase
+    - name: Iniciar Metabase
+      ansible.builtin.command:
+        cmd: docker compose up -d
+        chdir: "{{ proyecto_dir }}/docker/metabase"
+      when: desplegar_servicios | bool
+
+    # 16. Confirmar resultado
+    - name: Mostrar resultado
+      ansible.builtin.debug:
+        msg: "Proceso finalizado. Despliegue autorizado: {{ desplegar_servicios }}."

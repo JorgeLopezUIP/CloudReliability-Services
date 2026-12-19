@@ -1,0 +1,57 @@
+---
+- name: Recuperar servicio MariaDB
+  hosts: web
+  become: false
+  gather_facts: false
+
+  vars:
+    contenedor_db: cloudreliability-mariadb
+
+  tasks:
+    - name: Comprobar estado del contenedor MariaDB
+      ansible.builtin.command:
+        argv:
+          - sudo
+          - -n
+          - /usr/bin/docker
+          - inspect
+          - -f
+          - "{% raw %}{{.State.Running}}{% endraw %}"
+          - "{{ contenedor_db }}"
+      register: estado_mariadb
+      failed_when: false
+      changed_when: false
+
+    - name: Mostrar estado actual
+      ansible.builtin.debug:
+        msg: "Estado de MariaDB: {{ estado_mariadb.stdout | default('No disponible') }}"
+
+    - name: Iniciar MariaDB si está detenido
+      ansible.builtin.command:
+        argv:
+          - sudo
+          - -n
+          - /usr/bin/docker
+          - start
+          - "{{ contenedor_db }}"
+      when: estado_mariadb.stdout | default('') != "true"
+
+    - name: Esperar a que MariaDB responda
+      ansible.builtin.command:
+        argv:
+          - sudo
+          - -n
+          - /usr/bin/docker
+          - exec
+          - "{{ contenedor_db }}"
+          - mariadb-admin
+          - ping
+      register: comprobacion_mariadb
+      retries: 12
+      delay: 5
+      until: comprobacion_mariadb.rc == 0
+      changed_when: false
+
+    - name: Confirmar recuperación
+      ansible.builtin.debug:
+        msg: "MariaDB está activo y responde correctamente."

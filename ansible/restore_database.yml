@@ -1,0 +1,131 @@
+---
+- name: Restaurar selectivamente una base de datos MariaDB
+  hosts: web
+  become: true
+  gather_facts: true
+
+  vars:
+    contenedor_db: "cloudreliability-mariadb"
+    backup_dir: "/home/{{ ansible_user }}/cloudreliability-db/backups"
+    base_datos: ""
+    backup_file: ""
+    confirmar_restauracion: false
+
+    backup_previo: "{{ backup_dir }}/antes_de_restaurar_{{ base_datos }}_{{ ansible_date_time.iso8601_basic_short }}.sql.gz"
+
+  tasks:
+    - name: Validar la base de datos seleccionada
+      ansible.builtin.assert:
+        that:
+          - base_datos in ['cloudreliability', 'empresa_it']
+        fail_msg: "Selecciona cloudreliability o empresa_it."
+
+    - name: Exigir confirmación explícita
+      ansible.builtin.assert:
+        that:
+          - confirmar_restauracion | bool
+        fail_msg: "Restauración cancelada. Debes indicar confirmar_restauracion=true."
+
+    - name: Validar que se indicó un archivo de respaldo
+      ansible.builtin.assert:
+        that:
+          - backup_file | length > 0
+        fail_msg: "Debes indicar el archivo que deseas restaurar."
+
+    - name: Verificar existencia del respaldo
+      ansible.builtin.stat:
+        path: "{{ backup_file }}"
+      register: respaldo
+
+    - name: Confirmar que el respaldo existe
+      ansible.builtin.assert:
+        that:
+          - respaldo.stat.exists
+          - respaldo.stat.isreg
+          - respaldo.stat.size > 0
+          - backup_file | basename is match('^' ~ base_datos ~ '_.*\\.sql\\.gz$')
+        fail_msg: "El respaldo no existe, está vacío o no corresponde a la base seleccionada."
+
+    - name: Verificar estado del contenedor
+      ansible.builtin.command:
+        cmd: "docker inspect -f {% raw %}'{{.State.Running}}'{% endraw %} {{ contenedor_db }}"
+      register: estado_db
+      changed_when: false
+
+    - name: Confirmar disponibilidad de MariaDB
+      ansible.builtin.assert:
+        that:
+          - estado_db.stdout == "true"
+        fail_msg: "MariaDB no está funcionando."
+
+    - name: Verificar integridad del archivo comprimido
+      ansible.builtin.command:
+        cmd: "gzip -t {{ backup_file }}"
+      changed_when: false
+
+    - name: Comprobar que el respaldo contiene la base seleccionada
+      ansible.builtin.shell:
+        cmd: |
+          gzip -dc "{{ backup_file }}" |
+          grep -Fq -- '-- Current Database: `{{ base_datos }}`'
+      changed_when: false
+
+    - name: Crear respaldo de seguridad de la base seleccionada
+      ansible.builtin.shell:
+        cmd: |
+          set -o pipefail
+          docker exec {{ contenedor_db }} sh -c \
+          'exec mariadb-dump --single-transaction --routines --triggers --databases "{{ base_datos }}" -uroot -p"$MARIADB_ROOT_PASSWORD"' \
+          | gzip -c > "{{ backup_previo }}"
+        executable: /bin/bash
+      no_log: true
+
+    - name: Proteger el respaldo de seguridad
+      ansible.builtin.file:
+        path: "{{ backup_previo }}"
+        owner: "{{ ansible_user }}"
+        group: "{{ ansible_user }}"
+        mode: "0600"
+
+    - name: Verificar integridad del respaldo de seguridad
+      ansible.builtin.command:
+        cmd: "gzip -t {{ backup_previo }}"
+      changed_when: false
+
+    - name: Eliminar la base seleccionada antes de restaurar
+      ansible.builtin.command:
+        argv:
+          - docker
+          - exec
+          - "{{ contenedor_db }}"
+          - sh
+          - -c
+          - 'exec mariadb -uroot -p"$MARIADB_ROOT_PASSWORD" -e "DROP DATABASE IF EXISTS {{ base_datos }}"'
+      no_log: true
+
+    - name: Importar el respaldo seleccionado
+      ansible.builtin.shell:
+        cmd: |
+          set -o pipefail
+          gzip -dc "{{ backup_file }}" |
+          docker exec -i {{ contenedor_db }} sh -c \
+          'exec mariadb -uroot -p"$MARIADB_ROOT_PASSWORD"'
+        executable: /bin/bash
+      no_log: true
+
+    - name: Verificar disponibilidad de MariaDB después de restaurar
+      ansible.builtin.command:
+        cmd: >-
+          docker exec {{ contenedor_db }}
+          sh -c 'mariadb-admin ping -h 127.0.0.1
+          -uroot -p"$MARIADB_ROOT_PASSWORD" --silent'
+      changed_when: false
+      no_log: true
+
+    - name: Mostrar resultado de la restauración
+      ansible.builtin.debug:
+        msg:
+          - "Restauración completada."
+          - "Base restaurada: {{ base_datos }}"
+          - "Respaldo utilizado: {{ backup_file }}"
+          - "Respaldo previo: {{ backup_previo }}"

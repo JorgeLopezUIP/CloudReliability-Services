@@ -1,0 +1,88 @@
+---
+- name: Crear respaldos de las bases de datos MariaDB
+  hosts: web
+  become: true
+  gather_facts: true
+
+  vars:
+    contenedor_db: "cloudreliability-mariadb"
+    backup_dir: "/home/{{ ansible_user }}/cloudreliability-db/backups"
+    bases_datos:
+      - cloudreliability
+      - empresa_it
+
+  tasks:
+    - name: Verificar estado del contenedor
+      ansible.builtin.command:
+        cmd: "docker inspect -f {% raw %}'{{.State.Running}}'{% endraw %} {{ contenedor_db }}"
+      register: estado_db
+      changed_when: false
+
+    - name: Confirmar que MariaDB está activo
+      ansible.builtin.assert:
+        that:
+          - estado_db.stdout == "true"
+        fail_msg: "No se puede respaldar: MariaDB no está funcionando."
+
+    - name: Crear directorio de respaldos
+      ansible.builtin.file:
+        path: "{{ backup_dir }}"
+        state: directory
+        owner: "{{ ansible_user }}"
+        group: "{{ ansible_user }}"
+        mode: "0750"
+
+    - name: Crear respaldo de cada base de datos
+      ansible.builtin.shell:
+        cmd: |
+          set -o pipefail
+          docker exec {{ contenedor_db }} sh -c \
+          'exec mariadb-dump --single-transaction --routines --triggers --databases "{{ item }}" -uroot -p"$MARIADB_ROOT_PASSWORD"' \
+          | gzip -c > "{{ backup_dir }}/{{ item }}_{{ ansible_date_time.iso8601_basic_short }}.sql.gz"
+        executable: /bin/bash
+      loop: "{{ bases_datos }}"
+      no_log: true
+
+    - name: Proteger los archivos de respaldo
+      ansible.builtin.file:
+        path: "{{ backup_dir }}/{{ item }}_{{ ansible_date_time.iso8601_basic_short }}.sql.gz"
+        owner: "{{ ansible_user }}"
+        group: "{{ ansible_user }}"
+        mode: "0600"
+      loop: "{{ bases_datos }}"
+
+    - name: Buscar respaldos generados en esta ejecución
+      ansible.builtin.find:
+        paths: "{{ backup_dir }}"
+        patterns:
+          - "cloudreliability_{{ ansible_date_time.iso8601_basic_short }}.sql.gz"
+          - "empresa_it_{{ ansible_date_time.iso8601_basic_short }}.sql.gz"
+      register: respaldos
+
+    - name: Verificar integridad de los respaldos
+      ansible.builtin.command:
+        cmd: "gzip -t {{ item.path }}"
+      loop: "{{ respaldos.files }}"
+      changed_when: false
+
+    - name: Confirmar que existen dos respaldos
+      ansible.builtin.assert:
+        that:
+          - respaldos.files | length >= 2
+        fail_msg: "No se encontraron los respaldos esperados."
+
+    - name: Eliminar respaldos con más de siete días
+      ansible.builtin.find:
+        paths: "{{ backup_dir }}"
+        patterns:
+          - "cloudreliability_*.sql.gz"
+          - "empresa_it_*.sql.gz"
+        age: 7d
+        age_stamp: mtime
+      register: respaldos_antiguos
+
+    - name: Limpiar respaldos antiguos
+      ansible.builtin.file:
+        path: "{{ item.path }}"
+        state: absent
+      loop: "{{ respaldos_antiguos.files }}"
