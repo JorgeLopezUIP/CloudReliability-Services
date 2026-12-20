@@ -1,0 +1,33 @@
+# CloudReliability Services - SSH Hardening
+
+# Puerto SSH predeterminado
+Port 22
+
+# Deshabilitar acceso directo como root
+PermitRootLogin no
+
+# Autenticación mediante claves públicas
+PubkeyAuthentication yes
+
+# Deshabilitar autenticación por contraseña
+# Aplicar únicamente después de comprobar el acceso mediante clave SSH.
+PasswordAuthentication no
+
+# Deshabilitar autenticación vacía
+PermitEmptyPasswords no
+
+# Limitar intentos de autenticación
+MaxAuthTries 3
+
+# Tiempo máximo para autenticarse
+LoginGraceTime 30
+
+# Permitir únicamente usuarios autorizados
+AllowUsers YOUR_SSH_USER
+
+# Deshabilitar autenticación interactiva por teclado
+KbdInteractiveAuthentication no
+
+# Mantener conexiones SSH activas
+ClientAliveInterval 300
+ClientAliveCountMax 2

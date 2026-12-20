@@ -1,0 +1,12 @@
+[mariadb-auth]
+enabled = true
+filter = mariadb-auth
+
+logpath = /var/lib/docker/volumes/cloudreliability-db_mariadb_data/_data/mariadb-error.log
+backend = polling
+
+maxretry = 5
+findtime = 10m
+bantime = 1h
+
+action = mariadb-docker
