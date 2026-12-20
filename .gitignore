@@ -30,3 +30,7 @@ desktop.ini
 # Editors
 .vscode/
 .idea/
+
+# Ansible: inventarios locales
+ansible/inventory.ini
+ansible/*.retry
