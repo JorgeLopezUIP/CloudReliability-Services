@@ -31,7 +31,7 @@ loki.write "debian" {
 local.file_match "mariadb_slow" {
   path_targets = [
     {
-      "__path__" = "/var/lib/docker/volumes/cloudreliability-db_mariadb_data/_data/378c6ba6b8a2-slow.log",
+      "__path__" = "/var/lib/docker/volumes/cloudreliability-db_mariadb_data/_data/mariadb-slow.log",
       "job"      = "mariadb-slow",
       "host"     = "ubuntu-web",
     },
