@@ -1,0 +1,123 @@
+discovery.docker "mariadb" {
+  host             = "unix:///var/run/docker.sock"
+  refresh_interval = "5s"
+}
+
+discovery.relabel "mariadb" {
+  targets = discovery.docker.mariadb.targets
+
+  rule {
+    source_labels = ["__meta_docker_container_name"]
+    regex         = "/cloudreliability-mariadb"
+    action        = "keep"
+  }
+}
+
+loki.source.docker "mariadb" {
+  host       = "unix:///var/run/docker.sock"
+  targets    = discovery.relabel.mariadb.output
+  labels     = {
+    job  = "mariadb",
+    host = "ubuntu-web",
+  }
+  forward_to = [loki.write.debian.receiver]
+}
+
+loki.write "debian" {
+  endpoint {
+    url = "http://192.168.56.104:3100/loki/api/v1/push"
+  }
+}
+local.file_match "mariadb_slow" {
+  path_targets = [
+    {
+      "__path__" = "/var/lib/docker/volumes/cloudreliability-db_mariadb_data/_data/378c6ba6b8a2-slow.log",
+      "job"      = "mariadb-slow",
+      "host"     = "ubuntu-web",
+    },
+  ]
+}
+
+loki.source.file "mariadb_slow" {
+  targets    = local.file_match.mariadb_slow.targets
+  forward_to = [loki.process.mariadb_slow.receiver]
+}
+
+loki.process "mariadb_slow" {
+  stage.multiline {
+    firstline      = "^# Time:"
+    max_wait_time  = "3s"
+  }
+
+  forward_to = [loki.write.debian.receiver]
+}
+
+local.file_match "mariadb_general" {
+  path_targets = [
+    {
+      "__path__" = "/var/lib/docker/volumes/cloudreliability-db_mariadb_data/_data/general.log",
+      "job"      = "mariadb-general",
+      "host"     = "ubuntu-web",
+    },
+  ]
+}
+
+loki.source.file "mariadb_general" {
+  targets    = local.file_match.mariadb_general.targets
+  forward_to = [loki.process.mariadb_general.receiver]
+}
+
+loki.process "mariadb_general" {
+
+  stage.multiline {
+    firstline     = "^\\s*(?:\\d{6}\\s+\\d{2}:\\d{2}:\\d{2}\\s+)?\\d+\\s+(?:Query|Connect|Quit|Init DB|Prepare|Execute|Close stmt)"
+    max_wait_time = "3s"
+  }
+
+  stage.regex {
+    expression = "^\\s*(?:\\d{6}\\s+\\d{2}:\\d{2}:\\d{2}\\s+)?(?P<conexion>\\d+)\\s+(?P<tipo>Query|Connect|Quit|Init DB|Prepare|Execute|Close stmt)\\s*(?P<consulta>[\\s\\S]*)"
+  }
+
+  stage.labels {
+    values = {
+      tipo = "tipo",
+    }
+  }
+
+  stage.template {
+    source   = "mensaje"
+    template = "{{ .consulta }}"
+  }
+
+  stage.output {
+    source = "mensaje"
+  }
+
+  forward_to = [loki.write.debian.receiver]
+}
+
+local.file_match "mariadb_error" {
+  path_targets = [{
+    __path__ = "/var/lib/docker/volumes/cloudreliability-db_mariadb_data/_data/mariadb-error.log",
+    job      = "mariadb-error",
+    host     = "ubuntu-web",
+  }]
+}
+
+loki.source.file "mariadb_error" {
+  targets    = local.file_match.mariadb_error.targets
+  forward_to = [loki.write.debian.receiver]
+}
+
+local.file_match "fail2ban" {
+  path_targets = [{
+    __path__ = "/var/log/fail2ban.log",
+    job      = "fail2ban",
+    host     = "ubuntu-web",
+  }]
+}
+
+loki.source.file "fail2ban" {
+  targets    = local.file_match.fail2ban.targets
+  forward_to = [loki.write.debian.receiver]
+}
