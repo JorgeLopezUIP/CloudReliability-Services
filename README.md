@@ -141,8 +141,8 @@ CloudReliability-Services/
 │   └── fail2ban/
 └── docs/
     └── images/
-        ├── arquitectura.png
-        └── grafana-dashboard.png
+        ├── dashboard.png
+        └── grafana.png
 ```
 
 ## Instalación y configuración
