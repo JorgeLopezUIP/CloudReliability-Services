@@ -141,7 +141,7 @@ CloudReliability-Services/
 │   └── fail2ban/
 └── docs/
     └── images/
-        ├── dashboard.png
+        ├── dashboard.jpeg
         └── grafana.png
 ```
 
